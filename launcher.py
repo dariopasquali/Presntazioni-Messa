@@ -3,6 +3,12 @@ import os
 import sys
 from functools import partial
 
+# Keep the control UI at predictable physical dimensions on parish PCs whose
+# monitor EDID/logical DPI is reported incorrectly. Users can still override
+# either value explicitly in the environment before starting the application.
+os.environ.setdefault("QT_SCALE_FACTOR", "1")
+os.environ.setdefault("QT_FONT_DPI", "96")
+
 import requests
 from PyQt6.QtCore import QDate, QThread, QObject, Qt, pyqtSignal, QSize, QPoint, QRect, QMimeData
 from PyQt6.QtGui import QIcon, QAction, QFontDatabase, QFont
@@ -656,14 +662,24 @@ class Launcher(QMainWindow):
         self.fetch_saved_mass_from_webapp()
 
     def _build_toolbar(self):
-        toolbar = QToolBar("Preparazione Messa")
-        toolbar.setMovable(False)
-        self.addToolBar(toolbar)
-        toolbar.addWidget(QLabel("Data della Messa: "))
+        # A plain layout is sufficient here and avoids QToolBar's platform-specific
+        # extension area, separators, and background rendering.
+        self.header_widget = QWidget()
+        self.header_widget.setObjectName("mainHeader")
+        header = QHBoxLayout(self.header_widget)
+        header.setContentsMargins(10, 6, 10, 6)
+        header.setSpacing(9)
+
+        header.addWidget(QLabel("Data della Messa:"))
         self.date_edit = QDateEdit(calendarPopup=True)
         self.date_edit.setDate(QDate.currentDate())
         self.date_edit.setDisplayFormat("dd/MM/yyyy")
-        
+        self.date_edit.setObjectName("mainDateEdit")
+        self.date_edit.setStyleSheet(
+            "QDateEdit#mainDateEdit { color: #111111; background: #ffffff; } "
+            "QDateEdit#mainDateEdit QLineEdit { color: #111111; background: #ffffff; }"
+        )
+
         calendar = self.date_edit.calendarWidget()
         calendar.setGridVisible(True)
         calendar.setStyleSheet("""
@@ -674,18 +690,18 @@ class Launcher(QMainWindow):
             QCalendarWidget QAbstractItemView:disabled { color: #777; }
         """)
         self.date_edit.dateChanged.connect(self.on_date_select)
-        toolbar.addWidget(self.date_edit)
-        toolbar.addSeparator()
+        header.addWidget(self.date_edit)
+        header.addStretch(1)
 
-        spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        toolbar.addWidget(spacer)
-        self.act_start = QAction(QIcon("start.png"), "INIZIA MESSA!", self)
-        self.act_start.triggered.connect(self.on_start_messa)
-        toolbar.addAction(self.act_start)
-        play_button = toolbar.widgetForAction(self.act_start)
-        if play_button is not None:
-            play_button.setObjectName("primaryButton")
+        self.btn_start = QPushButton()
+        self.btn_start.setObjectName("startButton")
+        self.btn_start.setIcon(QIcon("start.png"))
+        self.btn_start.setIconSize(QSize(26, 26))
+        self.btn_start.setToolTip("Inizia Messa")
+        self.btn_start.setAccessibleName("Inizia Messa")
+        self.btn_start.setFixedSize(44, 38)
+        self.btn_start.clicked.connect(self.on_start_messa)
+        header.addWidget(self.btn_start)
 
     def _build_menu(self):
         menu = self.menuBar()
@@ -752,8 +768,8 @@ class Launcher(QMainWindow):
         hint.setWordWrap(True)
         hint.setObjectName("subtleText")
         right_layout.addWidget(hint)
-        scroll = QScrollArea(); scroll.setWidgetResizable(True)
-        body = QWidget(); self.moments_layout = QVBoxLayout(body); self.moments_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        scroll = QScrollArea(); scroll.setObjectName("momentsScroll"); scroll.setWidgetResizable(True)
+        body = QWidget(); body.setObjectName("momentsCanvas"); self.moments_layout = QVBoxLayout(body); self.moments_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         for moment in self.SONG_MOMENTS:
             box = MomentDropFrame(moment); box.setObjectName("momentCard"); box.setFrameShape(QFrame.Shape.StyledPanel)
             box_layout = QVBoxLayout(box)
@@ -780,7 +796,15 @@ class Launcher(QMainWindow):
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 1)
         splitter.setStretchFactor(2, 2)
-        self.setCentralWidget(splitter)
+
+        central = QWidget()
+        central.setObjectName("launcherCentral")
+        central_layout = QVBoxLayout(central)
+        central_layout.setContentsMargins(0, 0, 0, 0)
+        central_layout.setSpacing(0)
+        central_layout.addWidget(self.header_widget)
+        central_layout.addWidget(splitter, 1)
+        self.setCentralWidget(central)
 
     def populate_song_catalog(self):
         self.all_songs = self.librone.get_all_songs()

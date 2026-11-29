@@ -84,7 +84,7 @@ class ImagePages:
         return [self.content]
 
 
-news_url = "https://corogiovani.pythonanywhere.com/get_news"
+news_url = "https://corogiovani.pythonanywhere.com/get_news_raw"
 flayer_url = "https://corogiovani.pythonanywhere.com/get_flyer"
 
 

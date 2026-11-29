@@ -1,6 +1,7 @@
 from dataclasses import dataclass
+import re
 
-from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer, QRectF
+from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer, QRectF, QEvent
 from PyQt6.QtGui import QPixmap, QFont, QKeyEvent, QKeySequence, QShortcut, QTextDocument, QPainter, QAbstractTextDocumentLayout, QColor, QPalette
 from PyQt6.QtWidgets import (
     QApplication, QComboBox, QFrame, QHBoxLayout, QLabel,
@@ -97,6 +98,7 @@ class SlideView(QWidget):
         super().__init__()
         self.font_family = font_family
         self.base_font_size = font_size
+        self.max_font_size = 72
         self.manual_zoom = 0
         self.auto_fit = auto_fit
         self._content = ""
@@ -145,7 +147,7 @@ class SlideView(QWidget):
         width = max(80, self.width() - 56)
         height = max(80, self.height() - 44)
         if self.auto_fit:
-            low, high, best = 8, 180, 8
+            low, high, best = 8, self.max_font_size, 8
             while low <= high:
                 size = (low + high) // 2
                 if self._fits(size, width, height):
@@ -153,9 +155,9 @@ class SlideView(QWidget):
                     low = size + 1
                 else:
                     high = size - 1
-            size = max(8, best + self.manual_zoom)
+            size = max(8, min(self.max_font_size, best + self.manual_zoom))
         else:
-            size = max(8, self.base_font_size + self.manual_zoom)
+            size = max(8, min(self.max_font_size, self.base_font_size + self.manual_zoom))
         self._document.setDefaultFont(QFont(self.font_family, size))
         self._document.setTextWidth(width)
         self.update()
@@ -250,6 +252,10 @@ class AddSongDialog(QDialog):
         self.search.setPlaceholderText("Titolo o numero del canto...")
         layout.addWidget(self.search)
         self.results = QListWidget()
+        self.results.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
+        self.results.setToolTip(
+            "Seleziona più canti con Ctrl+clic oppure Shift+clic, poi premi Aggiungi."
+        )
         layout.addWidget(self.results, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
@@ -274,16 +280,22 @@ class AddSongDialog(QDialog):
         if self.results.count():
             self.results.setCurrentRow(0)
 
-    def selected_song(self):
-        item = self.results.currentItem()
-        return item.data(Qt.ItemDataRole.UserRole) if item else None
+    def selected_songs(self):
+        return [
+            item.data(Qt.ItemDataRole.UserRole)
+            for item in self.results.selectedItems()
+            if item.data(Qt.ItemDataRole.UserRole) is not None
+        ]
 
     def selected_moment(self):
         return self.moment_combo.currentData()
 
     def accept(self):
-        if self.selected_song() is None:
-            QMessageBox.information(self, "Seleziona un canto", "Seleziona un canto da aggiungere.")
+        if not self.selected_songs():
+            QMessageBox.information(
+                self, "Seleziona uno o più canti",
+                "Seleziona almeno un canto da aggiungere. Puoi usare Ctrl+clic o Shift+clic."
+            )
             return
         super().accept()
 
@@ -301,48 +313,74 @@ class ControlWindow(QMainWindow):
         self.page_buttons = {}
         self.setObjectName("controlWindow")
         self.setWindowTitle(f"PresentazioniMessa - Regia - {date}")
-        self.resize(1250, 800)
+        available = QApplication.primaryScreen().availableGeometry()
+        self.compact_mode = available.width() < 1500 or available.height() < 900
+        self.resize(
+            min(1250, available.width()),
+            min(800, available.height())
+        )
         root = QWidget()
+        root.setObjectName("controlRoot")
         main = QVBoxLayout(root)
+        main.setContentsMargins(*( (6, 5, 6, 5) if self.compact_mode else (9, 9, 9, 9) ))
+        main.setSpacing(4 if self.compact_mode else 7)
 
-        top = QHBoxLayout()
-        self.lbl_status = QLabel("Pronto")
-        self.lbl_status.setObjectName("controlStatus")
-        top.addWidget(self.lbl_status, 1)
-        top.addWidget(QLabel("Schermo di proiezione:"))
-        self.screen_combo = QComboBox()
+        # The projection monitor is selected automatically in a two-screen setup.
+        # Keep the combo as a hidden data model for the existing projection logic.
+        self.screen_combo = QComboBox(self)
+        self.screen_combo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.screen_combo.hide()
         for i, screen in enumerate(QApplication.screens()):
-            g = screen.geometry()
-            marker = " (principale)" if screen == QApplication.primaryScreen() else ""
-            self.screen_combo.addItem(f"{i + 1} - {screen.name()} - {g.width()}x{g.height()}{marker}", screen)
-        top.addWidget(self.screen_combo)
-        main.addLayout(top)
+            self.screen_combo.addItem(screen.name(), screen)
+
+        self.timeline_buttons = {}
+        self.timeline_first_indices = {}
+        self.timeline_scroll = QScrollArea()
+        self.timeline_scroll.setObjectName("massTimeline")
+        self.timeline_scroll.setWidgetResizable(True)
+        # self.timeline_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        self.timeline_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.timeline_scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.timeline_scroll.setFixedHeight(58 if self.compact_mode else 66)
+        self.timeline_body = QWidget()
+        self.timeline_body.setObjectName("timelineBody")
+        self.timeline_layout = QHBoxLayout(self.timeline_body)
+        self.timeline_layout.setContentsMargins(8, 5, 8, 5)
+        self.timeline_layout.setSpacing(5)
+        self.timeline_scroll.setWidget(self.timeline_body)
+        main.addWidget(self.timeline_scroll)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setObjectName("controlSplitter")
         preview_container = QWidget()
+        preview_container.setObjectName("previewContainer")
         previews = QVBoxLayout(preview_container)
         previews.addWidget(QLabel("SLIDE CORRENTE"))
         self.current_preview = SlideView(projection.view.font_family, 22)
-        self.current_preview.setMinimumHeight(260)
+        self.current_preview.setMinimumHeight(170 if self.compact_mode else 260)
         previews.addWidget(self.current_preview, 2)
         previews.addWidget(QLabel("PROSSIMA SLIDE"))
         self.next_preview = SlideView(projection.view.font_family, 15)
-        self.next_preview.setMinimumHeight(170)
+        self.next_preview.setMinimumHeight(100 if self.compact_mode else 170)
         previews.addWidget(self.next_preview, 1)
         splitter.addWidget(preview_container)
 
         scale_container = QWidget()
+        scale_container.setObjectName("scaleContainer")
         scale_layout = QVBoxLayout(scale_container)
         scale_layout.addWidget(QLabel("SCALETTA: elementi in verticale, pagine in orizzontale"))
         self.scale_scroll = QScrollArea()
+        self.scale_scroll.setObjectName("scaleScroll")
         self.scale_scroll.setWidgetResizable(True)
+        self.scale_scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.scale_body = QWidget()
+        self.scale_body.setObjectName("scaleBody")
         self.scale_grid = QVBoxLayout(self.scale_body)
         self.scale_grid.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.scale_scroll.setWidget(self.scale_body)
         scale_layout.addWidget(self.scale_scroll)
         splitter.addWidget(scale_container)
-        splitter.setSizes([720, 530])
+        splitter.setSizes([620, 630] if self.compact_mode else [720, 530])
         main.addWidget(splitter, 1)
 
         controls = QHBoxLayout()
@@ -375,9 +413,27 @@ class ControlWindow(QMainWindow):
         self._shortcuts = []
         for sequence, callback in shortcuts:
             shortcut = QShortcut(QKeySequence(sequence), self)
-            shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
             shortcut.activated.connect(callback)
             self._shortcuts.append(shortcut)
+
+        # A USB/Bluetooth presenter sends ordinary keyboard events to whichever
+        # child widget currently owns focus. Catch navigation before combo boxes,
+        # lists, and scroll areas can consume those events.
+        QApplication.instance().installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        if self.isVisible() and event.type() == QEvent.Type.KeyPress:
+            key = event.key()
+            if key in (Qt.Key.Key_Right, Qt.Key.Key_PageDown, Qt.Key.Key_Space):
+                self.controller.next()
+                event.accept()
+                return True
+            if key in (Qt.Key.Key_Left, Qt.Key.Key_PageUp, Qt.Key.Key_Backspace):
+                self.controller.previous()
+                event.accept()
+                return True
+        return super().eventFilter(watched, event)
 
     def open_add_song_dialog(self, moment=None):
         if self.librone is None:
@@ -390,9 +446,17 @@ class ControlWindow(QMainWindow):
             if moment_index >= 0:
                 dialog.moment_combo.setCurrentIndex(moment_index)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.add_song_requested.emit(dialog.selected_moment(), dialog.selected_song())
+            self.add_song_requested.emit(dialog.selected_moment(), dialog.selected_songs())
 
     def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Right, Qt.Key.Key_PageDown, Qt.Key.Key_Space):
+            self.controller.next()
+            event.accept()
+            return
+        if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_PageUp, Qt.Key.Key_Backspace):
+            self.controller.previous()
+            event.accept()
+            return
         if event.key() in (Qt.Key.Key_Up, Qt.Key.Key_VolumeUp, Qt.Key.Key_Plus):
             self.projection.zoom_in()
             event.accept()
@@ -404,9 +468,64 @@ class ControlWindow(QMainWindow):
         super().keyPressEvent(event)
 
     def closeEvent(self, event):
+        QApplication.instance().removeEventFilter(self)
         self.closing.emit()
         self.projection.close()
         super().closeEvent(event)
+
+    def populate_timeline(self):
+        while self.timeline_layout.count():
+            item = self.timeline_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+        self.timeline_buttons.clear()
+        self.timeline_first_indices.clear()
+        ordered_moments = []
+        for index, slide in enumerate(self.controller.slides):
+            if slide.moment in (MassMoment.silence, MassMoment.welcome):
+                continue
+            if slide.moment not in self.timeline_first_indices:
+                self.timeline_first_indices[slide.moment] = index
+                ordered_moments.append(slide.moment)
+
+        for moment in ordered_moments:
+            button = QPushButton(MOMENT_LABELS.get(moment, moment.name))
+            button.setObjectName("timelineStep")
+            button.setProperty("timelineState", "upcoming")
+            button.setToolTip(f"Vai a {MOMENT_LABELS.get(moment, moment.name)}")
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            # button.setMinimumWidth(82 if self.compact_mode else 105)
+            button.clicked.connect(
+                lambda checked=False, m=moment: self.controller.go_to(
+                    self.timeline_first_indices[m]
+                )
+            )
+            self.timeline_layout.addWidget(button)
+            self.timeline_buttons[moment] = button
+        self.timeline_layout.addStretch(1)
+
+    def update_timeline(self, current_moment):
+        moments = list(self.timeline_buttons)
+        current_position = moments.index(current_moment)
+
+        for position, moment in enumerate(moments):
+            if position < current_position:
+                state = "completed"
+            elif position == current_position:
+                state = "current"
+            else:
+                state = "upcoming"
+            button = self.timeline_buttons[moment]
+            if button.property("timelineState") != state:
+                button.setProperty("timelineState", state)
+                button.style().unpolish(button)
+                button.style().polish(button)
+
+
+        active = self.timeline_buttons.get(current_moment)
+        if active:
+            self.timeline_scroll.ensureWidgetVisible(active, 24, 0)
 
     def populate_scale(self):
         while self.scale_grid.count():
@@ -414,6 +533,7 @@ class ControlWindow(QMainWindow):
             if item.widget():
                 item.widget().deleteLater()
         self.page_buttons.clear()
+        self.populate_timeline()
 
         # Preserve presentation order, but group all consecutive elements by Mass moment.
         moment_groups = []
@@ -438,8 +558,8 @@ class ControlWindow(QMainWindow):
             group.setObjectName("controlMomentCard")
             group.setFrameShape(QFrame.Shape.StyledPanel)
             group_layout = QVBoxLayout(group)
-            group_layout.setContentsMargins(8, 6, 8, 8)
-            group_layout.setSpacing(5)
+            group_layout.setContentsMargins(*( (6, 3, 6, 4) if self.compact_mode else (8, 6, 8, 8) ))
+            group_layout.setSpacing(3 if self.compact_mode else 5)
 
             header = QHBoxLayout()
             title = QLabel(f"<b>{MOMENT_LABELS.get(moment, moment.name)}</b>")
@@ -449,7 +569,8 @@ class ControlWindow(QMainWindow):
                 add_button = QPushButton("+")
                 add_button.setObjectName("compactButton")
                 add_button.setToolTip(f"Aggiungi un canto a {MOMENT_LABELS.get(moment, moment.name)}")
-                add_button.setFixedSize(36, 34)
+                add_button.setProperty("compactMode", self.compact_mode)
+                add_button.setFixedSize(30 if self.compact_mode else 36, 28 if self.compact_mode else 34)
                 add_button.clicked.connect(lambda checked=False, m=moment: self.open_add_song_dialog(m))
                 header.addWidget(add_button)
             group_layout.addLayout(header)
@@ -463,19 +584,21 @@ class ControlWindow(QMainWindow):
 
             for (element_title, _), pages in elements:
                 row_widget = QWidget()
-                row_widget.setMinimumHeight(42)
+                row_widget.setObjectName("controlElementRow")
+                row_widget.setMinimumHeight(34 if self.compact_mode else 42)
                 row = QHBoxLayout(row_widget)
-                row.setContentsMargins(4, 4, 4, 6)
+                row.setContentsMargins(3, 2, 3, 3 if self.compact_mode else 6)
                 row.setSpacing(4)
                 label = QLabel(element_title)
-                label.setMinimumWidth(170)
+                label.setMinimumWidth(120 if self.compact_mode else 170)
                 label.setWordWrap(True)
                 row.addWidget(label)
                 for page_number, (slide_index, _) in enumerate(pages, start=1):
                     button = QPushButton(str(page_number))
                     button.setObjectName("pageButton")
                     button.setToolTip(f"Vai alla slide {slide_index + 1}")
-                    button.setFixedSize(38, 32)
+                    button.setProperty("compactMode", self.compact_mode)
+                    button.setFixedSize(32 if self.compact_mode else 38, 27 if self.compact_mode else 32)
                     button.clicked.connect(lambda checked=False, i=slide_index: self.controller.go_to(i))
                     row.addWidget(button)
                     self.page_buttons[slide_index] = button
@@ -488,8 +611,12 @@ class ControlWindow(QMainWindow):
         self.current_preview.show_content(slide.content)
         upcoming = self.controller.next_slide_item
         self.next_preview.show_content(upcoming.content if upcoming else "")
-        moment = MOMENT_LABELS.get(slide.moment, slide.moment.name)
-        self.lbl_status.setText(f"{moment} | {slide.title} | Slide {index + 1}/{len(self.controller.slides)}")
+        self.setWindowTitle(
+            f"PresentazioniMessa - Regia - {MOMENT_LABELS.get(slide.moment, slide.moment.name)} - "
+            f"{slide.title} ({index + 1}/{len(self.controller.slides)})"
+        )
+        if slide.moment != MassMoment.silence and slide.moment.value >= 0:
+            self.update_timeline(slide.moment)
         for slide_index, button in self.page_buttons.items():
             button.setObjectName("currentPageButton" if slide_index == index else "pageButton")
             button.style().unpolish(button)
@@ -605,12 +732,53 @@ class MassPresenter(QObject):
                 return PresentationSlide(bytes(buffer.data()), MassMoment.welcome, "Copertina")
         return PresentationSlide(self.cover_header, MassMoment.welcome, "Copertina")
 
-    def add_song_live(self, moment, song):
+    @staticmethod
+    def _format_psalm_page(content, page_index):
+        """Keep RIT-stanza on page one and stanza-RIT on later pages.
+
+        Salmo.get_pages() currently emits every page as
+        ``<b><u>RIT: ...</u></b><br><br>stanza``. The presentation layer
+        preserves the first page and moves that same refrain block after the
+        stanza on all subsequent pages. If the source format changes, the
+        content is returned untouched rather than risking malformed HTML.
+        """
+        if page_index == 0 or not isinstance(content, str):
+            return content
+
+        match = re.match(
+            r"^\s*(?P<refrain><b><u>RIT:.*?</u></b>)\s*"
+            r"(?:<br\s*/?>\s*){2}(?P<stanza>.*)\s*$",
+            content,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        if match is None:
+            return content
+
+        stanza = match.group("stanza").strip()
+        refrain = match.group("refrain").strip()
+        if not stanza:
+            return content
+        return f"{stanza}<br><br>{refrain}"
+
+    def add_song_live(self, moment, songs):
         if moment not in self.mass_structure:
             self.mass_structure[moment] = []
-        self.mass_structure[moment].append(song)
-        # build_slides preserves the currently projected slide by its stable key.
-        self.build_slides()
+        if not isinstance(songs, (list, tuple)):
+            songs = [songs]
+        existing_titles = {
+            getattr(element, "title", None)
+            for element in self.mass_structure[moment]
+        }
+        added = False
+        for song in songs:
+            if song is None or getattr(song, "title", None) in existing_titles:
+                continue
+            self.mass_structure[moment].append(song)
+            existing_titles.add(getattr(song, "title", None))
+            added = True
+        # Rebuild only once after the complete multi-selection has been added.
+        if added:
+            self.build_slides()
 
     def build_slides(self):
         previous = self.controller.current_slide
@@ -636,6 +804,8 @@ class MassPresenter(QObject):
                     one_section_per_page=self.one_section_per_page
                 )
                 for page_index, content in enumerate(pages or [""]):
+                    if moment == MassMoment.salmo:
+                        content = self._format_psalm_page(content, page_index)
                     slides.append(PresentationSlide(content, moment, title, source_index, page_index))
         self.controller.set_slides(slides)
         if previous_key is not None:

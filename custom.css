@@ -232,3 +232,126 @@ QPushButton#currentPageButton {{
     font-weight: 700;
 }}
 QFrame#controlMomentCard {{ padding-bottom: 8px; }}
+
+/* Compact regia profile for 1366x768 and other low-resolution control screens. */
+QPushButton#compactButton[compactMode="true"] {{
+    min-width: 30px; max-width: 30px;
+    min-height: 28px; max-height: 28px;
+    font-size: 12pt; padding: 0; margin: 0;
+}}
+QPushButton#pageButton[compactMode="true"],
+QPushButton#currentPageButton[compactMode="true"] {{
+    min-width: 32px; max-width: 32px;
+    min-height: 27px; max-height: 27px;
+    font-size: 9pt; padding: 0; margin: 0 1px;
+}}
+
+
+/* Uniform application surfaces: remove qt-material gray wells and gutters. */
+QMainWindow#launcherWindow, QMainWindow#controlWindow,
+QMainWindow#launcherWindow > QWidget,
+QMainWindow#controlWindow > QWidget,
+QSplitter#launcherSplitter,
+QScrollArea#momentsScroll,
+QScrollArea#momentsScroll QWidget#qt_scrollarea_viewport,
+QWidget#momentsCanvas,
+QScrollArea#massTimeline,
+QScrollArea#massTimeline QWidget#qt_scrollarea_viewport,
+QWidget#timelineBody {{
+    background-color: #f5f7f2;
+}}
+QScrollArea#momentsScroll {{ border: none; }}
+QWidget#momentsCanvas {{ padding: 0; }}
+
+/* The main date must remain high-contrast regardless of qt-material palette. */
+QDateEdit#mainDateEdit, QDateEdit#mainDateEdit QLineEdit {{
+    color: #111111;
+    background-color: #ffffff;
+    selection-color: #ffffff;
+    selection-background-color: #5f8068;
+}}
+QDateEdit#mainDateEdit::drop-down {{ background-color: #eef3eb; }}
+
+/* Compact, glanceable Mass timeline. */
+QScrollArea#massTimeline {{
+    border: 1px solid #c5d4c7;
+    border-radius: 9px;
+    background-color: #f5f7f2;
+}}
+QPushButton#timelineStep {{
+    min-height: 34px;
+    max-height: 34px;
+    padding: 2px 9px;
+    margin: 0;
+    border-radius: 17px;
+    font-size: 9pt;
+    font-weight: 650;
+    background-color: #edf2ed;
+    color: #69766c;
+    border: 1px solid #cbd7cd;
+}}
+QPushButton#timelineStep[timelineState="completed"] {{
+    background-color: #d3e2d5;
+    color: #36543f;
+    border-color: #a9c2ad;
+}}
+QPushButton#timelineStep[timelineState="current"] {{
+    background-color: #5f8068;
+    color: #ffffff;
+    border: 2px solid #36543f;
+    font-weight: 800;
+}}
+QPushButton#timelineStep[timelineState="upcoming"] {{
+    background-color: #f8faf7;
+    color: #758078;
+}}
+
+
+/* Plain launcher header replacing the former QToolBar. */
+QWidget#launcherCentral,
+QWidget#mainHeader,
+QWidget#mainHeader QLabel {{
+    background-color: #eef3eb;
+}}
+QWidget#mainHeader {{
+    border-bottom: 1px solid #ccd8ce;
+}}
+QPushButton#startButton {{
+    min-width: 44px; max-width: 44px;
+    min-height: 38px; max-height: 38px;
+    padding: 0;
+    margin: 0;
+    background-color: #dceade;
+    border: 1px solid #8eae95;
+    border-radius: 8px;
+}}
+QPushButton#startButton:hover {{ background-color: #c8dfcc; }}
+QPushButton#startButton:pressed {{ background-color: #a9cfaf; }}
+
+/* Uniform regia surfaces. Keep only the two slide previews black. */
+QMainWindow#controlWindow,
+QWidget#controlRoot,
+QSplitter#controlSplitter,
+QSplitter#controlSplitter::handle,
+QWidget#previewContainer,
+QWidget#scaleContainer,
+QScrollArea#scaleScroll,
+QScrollArea#scaleScroll QWidget#qt_scrollarea_viewport,
+QWidget#scaleBody,
+QWidget#timelineBody,
+QMainWindow#controlWindow QLabel {{
+    background-color: #f5f7f2;
+}}
+QSplitter#controlSplitter::handle {{
+    width: 7px;
+}}
+QScrollArea#scaleScroll {{
+    border: none;
+}}
+QFrame#controlMomentCard {{
+    background-color: #ffffff;
+}}
+QFrame#controlMomentCard QWidget#controlElementRow,
+QFrame#controlMomentCard QWidget#controlElementRow QLabel {{
+    background-color: #ffffff;
+}}

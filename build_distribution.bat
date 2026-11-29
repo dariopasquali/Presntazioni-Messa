@@ -120,6 +120,6 @@ exit /b 1
 echo.
 echo Build complete.
 echo Application: dist\PresentazioniMessa\PresentazioniMessa.exe
-echo Installer:   installer\PresentazioniMessa-Setup-2.0.exe
+echo Installer:   installer\PresentazioniMessa-Setup-2.2.exe
 endlocal
 exit /b 0
